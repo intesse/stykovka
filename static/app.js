@@ -11,6 +11,7 @@ const HOUR = 60, DAY = 1440, MAX_DELAY = 24 * HOUR;
 let trip = null, selectedId = null, busy = false, axis = null, message = "";
 const opened = new Set();
 let talk = [], thinking = false;
+let hotelTalk = [], hotelBusy = false, hotelChoices = [], hotelSuggest = null, hotelNote = "";
 let trustLimit = 3000;
 try { trustLimit = Number(localStorage.getItem("stykovka_limit") || 3000) || 3000; } catch { /* лимит остаётся 3000 */ }
 
@@ -80,10 +81,11 @@ form.addEventListener("submit", async (e) => {
 
 function openTrip(data) {
   trip = data; message = ""; opened.clear(); talk = [];
+  hotelTalk = []; hotelChoices = []; hotelSuggest = null; hotelNote = "";
   selectedId = trip.options[0].id;
   history.replaceState(null, "", "#" + trip.trip_id);
   home.hidden = true; tripEl.hidden = false; scrollTo(0, 0);
-  render(); loadLinks("auto"); loadTwin(); loadCrashPrice();
+  render(); loadLinks("auto"); loadTwin(); loadCrashPrice(); loadHotels();
 }
 function goHome() { history.replaceState(null, "", "/"); tripEl.hidden = true; home.hidden = false; if (trip?.brief?.query) queryInput.value = trip.brief.query; queryInput.focus(); }
 
@@ -146,19 +148,21 @@ function render() {
       <section class="crash" id="crash" aria-live="polite"></section>
       <section class="agent" aria-label="Пояснения к поездке">
         <div id="talk" aria-live="polite"></div>
-        <details class="ask-more">
-          <summary>Спросить про эту поездку</summary>
+        <section class="ask-more">
+          <h2>Спросить про эту поездку</h2>
           <form id="ask" class="ask-row"><textarea id="ask-q" rows="1" maxlength="400" aria-label="Вопрос о поездке" placeholder="Почему этот отель, что если опоздаю, можно дешевле"></textarea><button type="submit" class="go">Спросить</button></form>
           <div class="examples" id="ask-ideas"></div>
-        </details>
+        </section>
       </section>
     </div>
-    <div class="trip-body" id="body"></div>`;
+    <div class="trip-body" id="body"></div>
+    <section class="hotel-talk" id="hotel-talk" aria-label="Обсудить отель"></section>`;
   $("edit").onclick = goHome;
   tripEl.querySelectorAll(".packs button").forEach((btn) => { btn.onclick = () => {
     if (busy || btn.dataset.id === selectedId) return;
     selectedId = btn.dataset.id; message = "";
-    paint(); loadLinks("user"); loadCrashPrice();
+    hotelTalk = []; hotelChoices = []; hotelSuggest = null; hotelNote = "";
+    paint(); loadLinks("user"); loadCrashPrice(); loadHotels();
   }; });
   bindJoint(); bindAgent();
   paint();
@@ -176,7 +180,7 @@ function dayMarks() {
   }
   return html + `<div class="days">${labels}</div>`;
 }
-function paint() { paintRibbon(); renderHint(); renderCrash(); renderBody(); renderAgent(); }
+function paint() { paintRibbon(); renderHint(); renderCrash(); renderBody(); renderAgent(); renderHotelTalk(); }
 
 function put(id, a, b) { const el = $(id); el.style.left = x(a) + "%"; el.style.width = Math.max(0, x(b) - x(a)) + "%"; }
 // preview: сколько минут опоздания показываем прямо сейчас, пока палец на ручке
@@ -187,7 +191,9 @@ function paintRibbon(preview = null) {
   put("out", t.dep, t.arr0); put("late", t.arr0, arr); put("in", t.back, t.home);
   const leave = Math.min(t.back, mins(o.check_out) + 12 * HOUR);
   put("stay", arr, Math.max(leave, arr + HOUR));
-  $("stay").innerHTML = o.hotel
+  $("stay").innerHTML = o.nights === 0
+    ? "<b>Ночевать не нужно</b><span>обратный путь в тот же день</span>"
+    : o.hotel
     ? `<b>${esc(o.hotel.name)}</b><span>${settled ? `${nights(o.nights)}, ${money(o.hotel.price)}` : "Отпустите, и я пересчитаю"}</span>` : "<b>Отель не нашёлся</b>";
   const extra = o.extra_night || {}, saved = settled && extra.available && extra.delta > 0 && dayName(t.dep) !== dayName(arr);
   const ghostFrom = Math.max(axis.from, mins(trip.brief.date_from) + 14 * HOUR);
@@ -206,9 +212,11 @@ function paintRibbon(preview = null) {
   j.setAttribute("aria-valuemax", t.max); j.setAttribute("aria-valuenow", late);
   j.setAttribute("aria-valuetext", late ? `Позже на ${hoursText(late)}, приезд в ${clock(arr)}` : `По расписанию, приезд в ${clock(arr)}`);
   const sameDay = o.check_in === new Date(Math.floor(arr / DAY) * DAY * 60000).toISOString().slice(0, 10);
-  $("lead").textContent = `Приезд ${dayName(arr)} в ${clock(arr)}, отель ${settled ? (sameDay ? "с этого же дня" : `с ${dayName(mins(o.check_in))}`) : "подстроится"}. Обратно ${dayName(t.back)} в ${clock(t.back)}.`;
+  $("lead").textContent = o.nights === 0
+    ? `Приезд ${dayName(arr)} в ${clock(arr)}, ночевать не нужно. Обратно ${dayName(t.back)} в ${clock(t.back)}.`
+    : `Приезд ${dayName(arr)} в ${clock(arr)}, отель ${settled ? (sameDay ? "с этого же дня" : `с ${dayName(mins(o.check_in))}`) : "подстроится"}. Обратно ${dayName(t.back)} в ${clock(t.back)}.`;
   const arrHour = Math.floor((arr % DAY) / HOUR), backHour = Math.floor((t.back % DAY) / HOUR);
-  const hourBits = [`Даты отеля: ${range(o.check_in, o.check_out)}.`];
+  const hourBits = o.nights === 0 ? ["Отель на эту стыковку не нужен."] : [`Даты отеля: ${range(o.check_in, o.check_out)}.`];
   if (!settled) hourBits.push("Часы заезда пересчитаются после сдвига.");
   else if (arrHour < 6) hourBits.push(`Часы: приезд в ${clock(arr)}, до 06:00 можно взять предыдущую ночь, чтобы сразу лечь спать.`);
   else if (arrHour < 14) hourBits.push(`Часы: приезд в ${clock(arr)}, до 14:00 номер может быть ещё не готов.`);
@@ -219,8 +227,8 @@ function paintRibbon(preview = null) {
   tripEl.querySelectorAll(".packs button").forEach((btn) => {
     const item = trip.options.find((i) => i.id === btn.dataset.id);
     btn.setAttribute("aria-pressed", String(item.id === o.id));
-    const hold = item.crash && item.crash.hold_hours != null ? ` · ${hoursText(Math.round(item.crash.hold_hours * 60)) || "0 ч"}` : "";
-    btn.querySelector("b").textContent = money(item.total) + hold;
+    const hold = item.crash && item.crash.hold_hours != null ? `<span>выдержит ${hoursText(Math.round(item.crash.hold_hours * 60)) || "0 ч"}</span>` : "";
+    btn.querySelector("b").innerHTML = `${money(item.total)}${hold}`;
   });
 }
 function paintZones(t) {
@@ -254,17 +262,17 @@ function renderCrash() {
   const price = crash.broken_price || {};
   const compare = (trip.options || []).map((item) => {
     const hold = item.crash && item.crash.hold_hours != null ? hoursText(Math.round(item.crash.hold_hours * 60)) : "нет данных";
-    return `<li><b>${esc(item.title)}</b><span>${money(item.total)} · даты отеля держатся ${esc(hold)}</span></li>`;
+    return `<li><b>${esc(item.title)}</b><span>${money(item.total)} · выдержит ${esc(hold)}</span></li>`;
   }).join("");
   box.innerHTML = `
     <h2>Краш-тест поездки</h2>
-    <p>${esc(human(crash.text || "Прочность этой сборки сейчас не посчиталась."))}</p>
-    ${price.text ? `<p>${esc(human(price.text))}</p>` : crash.dates_break_hours != null ? "<p>Цену на новые даты сейчас уточняю живым поиском Туту.</p>" : ""}
+    <p class="crash-lead">${esc(human(crash.text || "Прочность этой сборки сейчас не посчиталась."))}</p>
+    ${price.text ? `<p class="fine">${esc(human(price.text))}</p>` : crash.no_stay ? "" : crash.dates_break_hours != null ? "<p class=\"fine\">Цену на новые даты сейчас уточняю живым поиском Туту.</p>" : ""}
     <ul class="crash-compare">${compare}</ul>
-    <p class="soft">Зелёная зона на ленте — даты отеля ещё держатся. Красная — дальше меняются даты или можно не успеть обратно.</p>
+    <p class="fine">Зелёная зона — даты отеля ещё держатся. Красная — дальше меняются даты или можно не успеть обратно.</p>
     <label class="limit">Если после сбоя отель дорожает больше чем на
       <input id="limit" type="number" min="0" step="500" value="${trustLimit}"> ₽, сначала спрошу. Сама Стыковка ничего не покупает.</label>
-    ${trip.twin?.text ? `<p>${esc(human(trip.twin.text))}</p>` : trip.twinLoading ? "<p>Собираю запасной план из живого поиска Туту.</p>" : ""}`;
+    ${trip.twin?.text ? `<p class="fine">${esc(human(trip.twin.text))}</p>` : trip.twinLoading ? "<p class=\"fine\">Собираю запасной план из живого поиска Туту.</p>" : ""}`;
   if ($("limit")) $("limit").onchange = () => {
     trustLimit = Math.max(0, Number($("limit").value) || 0);
     try { localStorage.setItem("stykovka_limit", String(trustLimit)); } catch { /* лимит останется в этой вкладке */ }
@@ -272,7 +280,7 @@ function renderCrash() {
 }
 async function loadCrashPrice() {
   const o = option(), tripId = trip?.trip_id;
-  if (!o?.crash || o.crash.dates_break_hours == null || o.crash.broken_price) return;
+  if (!o?.crash || o.crash.no_stay || o.crash.dates_break_hours == null || o.crash.broken_price) return;
   try {
     const price = await post("/api/crash-price", { trip_id: tripId, option_id: o.id, using_twin: !!trip.usingTwin });
     if (trip?.trip_id === tripId && option().id === o.id) {
@@ -301,13 +309,15 @@ function switchTwin() {
   trip.mainOptions = trip.options; trip.mainSelected = selectedId;
   trip.options = trip.twin.options; trip.usingTwin = true;
   selectedId = trip.options[0].id; message = trip.twin.text || ""; opened.clear();
-  render(); loadLinks("auto"); loadCrashPrice();
+  hotelTalk = []; hotelChoices = []; hotelSuggest = null; hotelNote = "";
+  render(); loadLinks("auto"); loadCrashPrice(); loadHotels();
 }
 function switchMain() {
   if (!trip?.mainOptions) return;
   trip.options = trip.mainOptions; selectedId = trip.mainSelected || trip.options[0].id;
   trip.usingTwin = false; message = ""; opened.clear();
-  render(); loadLinks("auto"); loadCrashPrice();
+  hotelTalk = []; hotelChoices = []; hotelSuggest = null; hotelNote = "";
+  render(); loadLinks("auto"); loadCrashPrice(); loadHotels();
 }
 
 function bindJoint() {
@@ -348,7 +358,7 @@ async function rebuild(kind, hours = 0) {
     if (kind === "delay") {
       trip.options.forEach((o) => { if (links[o.id]) o.links = { ...links[o.id], hotel: o.hotel?.checkout_url }; });
       opened.delete(`${id}:hotel`);
-      busy = false; paint(); loadCrashPrice();
+      busy = false; paint(); loadCrashPrice(); loadHotels();
     } else {
       busy = false; opened.clear();
       if (!trip.options.some((o) => o.id === id)) selectedId = trip.options[0].id;
@@ -390,7 +400,7 @@ function askAgent(question, topic = null) {
 function renderAgent() {
   const o = option(), last = talk[talk.length - 1];
   const intro = o.agent_note || `Это вариант «${o.title}». Нажмите на дорогу, ночь или отель на ленте — так видно, почему поездка стыкуется именно так.`;
-  $("talk").innerHTML = (talk.length ? talk.slice(-2) : [{ a: intro }]).map((t) => `${t.q ? `<p class="q">${esc(t.q)}</p>` : ""}<p class="a">${t.a ? esc(t.a) : "Смотрю данные поездки."}</p>${t.by === "rules" ? '<p class="by">Ответ собран по правилам, без языковой модели.</p>' : ""}`).join("")
+  $("talk").innerHTML = (talk.length ? talk.slice(-2) : [{ a: intro, intro: true }]).map((t) => `${t.q ? `<p class="q">${esc(t.q)}</p>` : ""}<p class="a${t.intro ? " intro" : ""}">${t.a ? esc(t.a) : "Смотрю данные поездки."}</p>${t.by === "rules" ? '<p class="by">Ответ собран по правилам, без языковой модели.</p>' : ""}`).join("")
     + (last?.offer ? `<button type="button" class="go" id="offer">${esc(last.offer.type === "replan" ? `Собрать заново: ${last.offer.query}` : "Найти замену")}</button>` : "");
   if ($("offer")) $("offer").onclick = () => {
     const act = last.offer; delete last.offer;
@@ -398,48 +408,138 @@ function renderAgent() {
   };
   $("ask").querySelector("button").disabled = thinking;
   $("ask-ideas").innerHTML = ["Почему этот отель?", o.outbound.transport === "avia" ? "Что если рейс задержат на 5 часов?" : "Что если опоздаю на 3 часа?", "Можно дешевле?"].map((t) => `<button type="button">${t}</button>`).join("");
-  $("ask-ideas").querySelectorAll("button").forEach((b) => { b.disabled = thinking; b.onclick = () => askAgent(b.textContent); });
+  $("ask-ideas").querySelectorAll("button").forEach((b) => {
+    b.disabled = thinking;
+    b.onclick = () => askAgent(b.textContent, b.textContent.startsWith("Почему этот отель") ? "hotel" : null);
+  });
 }
 
 /* ---------- под лентой ---------- */
 function renderBody() {
   const o = option(), h = o.hotel || {}, b = trip.brief, w = trip.weather || {};
-  const wasOpen = $("body").querySelector("details")?.open;
   const main = (o.checks || []).filter((c) => c.level !== "ok"), rest = (o.checks || []).filter((c) => c.level === "ok");
   const li = (c) => `<li class="${esc(c.level)}">${esc(human(c.text))}</li>`;
   const leg = (l) => [vehicle(l.transport), l.train_number || l.flight_number, (l.carriers || []).join(", "), l.service_class, `${place(l.from)} – ${place(l.to)}`, l.duration_min && hoursText(l.duration_min)].filter(Boolean).join(", ");
-  const steps = [["outbound", "Билет туда", `${dayName(mins(o.outbound.departure_at))}, ${clock(mins(o.outbound.departure_at))}`, o.outbound.price_party],
-    ["hotel", "Отель", `${range(o.check_in, o.check_out)}, ${nights(o.nights)}`, h.price],
-    ["inbound", "Билет обратно", `${dayName(mins(o.inbound.departure_at))}, ${clock(mins(o.inbound.departure_at))}`, o.inbound.price_party]];
-  const next = steps.find(([k]) => !opened.has(`${o.id}:${k}`))?.[0];
+  const steps = [
+    ["outbound", "Билет туда", `${dayName(mins(o.outbound.departure_at))}, ${clock(mins(o.outbound.departure_at))}`, o.outbound.price_party, o.outbound.transport],
+    ...(o.nights === 0 ? [] : [["hotel", "Отель", `${range(o.check_in, o.check_out)}, ${nights(o.nights)}`, h.price, ""]]),
+    ["inbound", "Билет обратно", `${dayName(mins(o.inbound.departure_at))}, ${clock(mins(o.inbound.departure_at))}`, o.inbound.price_party, o.inbound.transport],
+  ];
+  const next = (!opened.has(`${o.id}:hotel`) && o.nights !== 0 ? "hotel" : steps.find(([k]) => !opened.has(`${o.id}:${k}`))?.[0]);
   $("body").innerHTML = `
     <section>
       <h2>Что проверить перед покупкой</h2>
       <ul class="notes">${main.map(li).join("") || "<li>Стыковка сходится, спорных мест нет.</li>"}</ul>
-      <details ${wasOpen ? "open" : ""}><summary>Билеты, отель и остальные проверки</summary>
+      <h2>Билеты, отель и остальные проверки</h2>
         ${String(h.photo || "").startsWith("http") ? `<img class="hotel-photo" src="${esc(h.photo)}" alt="Фото отеля ${esc(h.name)}">` : ""}
         <dl class="facts"><dt>Туда</dt><dd>${esc(leg(o.outbound))}</dd>
-          <dt>Отель</dt><dd>${esc([h.name, h.room_name, h.address, h.rating && `оценка ${h.rating}`].filter(Boolean).join(", ") || "не нашёлся")}</dd>
+          <dt>Отель</dt><dd>${o.nights === 0 ? "не нужен: обратный путь в тот же день" : esc([h.name, h.room_name, h.address, h.rating && `оценка ${h.rating}`].filter(Boolean).join(", ") || "не нашёлся")}</dd>
           <dt>Обратно</dt><dd>${esc(leg(o.inbound))}</dd></dl>
-        <ul class="notes">${rest.map(li).join("")}</ul></details>
+        <ul class="notes">${rest.map(li).join("")}</ul>
     </section>
     <aside class="buy">
       <div class="sum">${money(o.total)}</div>
       <p class="soft">Дорога и отель ${b.adults === 1 ? "на одного" : `на всех, взрослых: ${b.adults}`}</p>
       ${o.budget_left == null ? "" : `<p class="left ${o.budget_left < 0 ? "over" : ""}">${o.budget_left < 0 ? `Выше бюджета на ${money(-o.budget_left)}` : `Из бюджета останется ${money(o.budget_left)}`}</p>`}
-      <ol class="steps">${steps.map(([k, name, when, price]) => {
+      <ol class="steps">${steps.map(([k, name, when, price, transport]) => {
         const href = o.links?.[k], done = opened.has(`${o.id}:${k}`);
-        const inner = `<span><b>${name}</b><small>${esc(done ? "Открыто на Туту" : href ? when : o.links ? "Ссылка не пришла" : "Готовлю ссылку")}</small></span><span class="price">${money(price)}</span>`;
+        const hint = done ? "Открыто на Туту" : href ? (transport === "avia" ? `${when} · сразу оформление` : when) : o.links ? "Ссылка не пришла" : "Готовлю ссылку";
+        const inner = `<span><b>${name}</b><small>${esc(hint)}</small></span><span class="price">${money(price)}</span>`;
         return String(href || "").startsWith("http") ? `<li><a class="${done ? "done" : k === next ? "next" : ""}" data-k="${k}" href="${esc(href)}" target="_blank" rel="noreferrer">${inner}</a></li>` : `<li><div class="wait">${inner}</div></li>`;
       }).join("")}</ol>
-      <p class="soft">Покупка проходит на Туту, по одной ссылке за раз. Здесь ничего не оплачивается, паспорт не нужен.</p>
-      <p class="soft weather">${esc(w.note || "")} Еда и трансфер не входят, на еду отложите около ${money(o.food_buffer)}.</p>
+      <p class="fine">Покупка на Туту, по одной ссылке. Здесь ничего не оплачивается. Авиассылка сразу открывает оформление, цену удобнее сверять по отелю.</p>
+      <p class="fine weather">${esc(w.note || "")} Еда и трансфер не входят, на еду около ${money(o.food_buffer)}.</p>
     </aside>`;
   $("body").querySelectorAll("[data-k]").forEach((a) => a.addEventListener("click", () => {
     opened.add(`${o.id}:${a.dataset.k}`);
     post("/api/checkout", { trip_id: trip.trip_id, option_id: o.id, target: a.dataset.k }).catch(() => {});
     setTimeout(renderBody, 0);
   }));
+}
+
+function hotelLine(h) {
+  return [h.rating && `оценка ${h.rating}`, h.breakfast ? "завтрак" : "", h.free_cancellation ? "бесплатная отмена" : "", h.address].filter(Boolean).join(" · ");
+}
+function renderHotelTalk() {
+  const box = $("hotel-talk");
+  if (!box || !trip) return;
+  const o = option(), h = o.hotel || {};
+  const last = hotelTalk[hotelTalk.length - 1];
+  if (o.nights === 0) {
+    box.innerHTML = `<h2>Обсудить отель</h2><p class="fine">Сейчас ночевать не нужно: обратный путь в тот же день. Список отелей появится, если даты снова потребуют ночь.</p>`;
+    return;
+  }
+  box.innerHTML = `
+    <h2>Обсудить отель</h2>
+    <p class="fine">Сейчас ${h.name ? `«${esc(h.name)}», ${nights(o.nights)}, ${money(h.price)}` : "отель не нашёлся"}. Список ниже из живого поиска Туту на ${esc(range(o.check_in, o.check_out))}. Модель только сравнивает эти варианты, бронь не создаётся.</p>
+    <div id="hotel-chat" aria-live="polite">${hotelTalk.slice(-3).map((t) => `${t.q ? `<p class="q">${esc(t.q)}</p>` : ""}<p class="a">${esc(t.a || "Смотрю живую выдачу отелей.")}</p>${t.by === "rules" ? '<p class="by">Ответ собран по правилам, без языковой модели.</p>' : ""}`).join("")}</div>
+    ${hotelSuggest ? `<p class="hotel-suggest">Можно поставить «${esc(hotelSuggest)}».</p><button type="button" class="go" id="hotel-apply">Поставить этот отель</button>` : ""}
+    <form id="hotel-ask" class="ask-row"><textarea id="hotel-q" rows="1" maxlength="400" aria-label="Вопрос про отель" placeholder="Дешевле, с завтраком, какая оценка"></textarea><button type="submit" class="go">Спросить про отель</button></form>
+    <div class="examples" id="hotel-ideas">${["Есть дешевле?", "Нужен завтрак", "Какая лучше оценка?"].map((t) => `<button type="button">${t}</button>`).join("")}</div>
+    <p class="soft" id="hotel-status">${esc(hotelNote || (hotelChoices.length ? `В выдаче ${hotelChoices.length} отелей.` : "Загружаю живой список отелей."))}</p>
+    <div class="hotel-list">${hotelChoices.map((item) => `<article class="hotel-card${item.current ? " current" : ""}${item.name === hotelSuggest ? " suggest" : ""}"><div><b>${esc(item.name)}</b><small>${esc(hotelLine(item))}</small></div><div class="hotel-card-side"><span>${money(item.price)}</span>${item.current ? "<small>сейчас в поездке</small>" : `<button type="button" data-hotel="${esc(item.name)}">Поставить</button>`}</div></article>`).join("")}</div>`;
+  $("hotel-ask").onsubmit = (e) => { e.preventDefault(); const text = $("hotel-q").value.trim(); if (!text) { $("hotel-q").focus(); return; } if (askHotel(text)) $("hotel-q").value = ""; };
+  $("hotel-q").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("hotel-ask").requestSubmit(); } };
+  $("hotel-ideas").querySelectorAll("button").forEach((b) => { b.disabled = hotelBusy; b.onclick = () => askHotel(b.textContent); });
+  box.querySelectorAll("[data-hotel]").forEach((b) => { b.disabled = hotelBusy || busy; b.onclick = () => chooseHotel(b.dataset.hotel); });
+  if ($("hotel-apply")) $("hotel-apply").onclick = () => chooseHotel(hotelSuggest);
+  $("hotel-ask").querySelector("button").disabled = hotelBusy;
+  if (last) $("hotel-chat").scrollIntoView({ block: "nearest" });
+}
+async function loadHotels() {
+  if (!trip) return;
+  if (option().nights === 0) { hotelChoices = []; hotelNote = ""; renderHotelTalk(); return; }
+  const id = selectedId, tripId = trip.trip_id;
+  hotelNote = "Загружаю живой список отелей.";
+  renderHotelTalk();
+  try {
+    const data = await post("/api/hotels", { trip_id: tripId, option_id: id, using_twin: !!trip.usingTwin });
+    if (trip.trip_id !== tripId || selectedId !== id) return;
+    hotelChoices = data.hotels || [];
+    const listed = data.text || "";
+    const choice = trip.hotel_choice;
+    hotelNote = choice?.text && choice.option_id === id ? `${choice.text} ${listed}` : listed;
+  } catch { hotelNote = "Список отелей не загрузился. Можно спросить ещё раз."; }
+  if (selectedId === id) renderHotelTalk();
+}
+async function askHotel(question) {
+  if (hotelBusy || busy || !trip) return false;
+  hotelBusy = true;
+  const tripId = trip.trip_id, id = selectedId, turn = { q: question, a: "" };
+  hotelTalk.push(turn); renderHotelTalk();
+  try {
+    const data = await post("/api/hotel-ask", { trip_id: tripId, option_id: id, question, history: hotelTalk.filter((t) => t.a).slice(-3), using_twin: !!trip.usingTwin });
+    if (data.error) throw new Error(data.error);
+    turn.a = data.answer; turn.by = data.by;
+    hotelChoices = data.hotels || hotelChoices;
+    hotelSuggest = data.suggest || null;
+    hotelNote = hotelSuggest ? `Модель предлагает «${hotelSuggest}». Поставить его можно кнопкой.` : "";
+  } catch { turn.a = "Ответ про отель не пришёл. Спросите ещё раз."; }
+  hotelBusy = false;
+  if (trip.trip_id === tripId && selectedId === id) renderHotelTalk();
+  return true;
+}
+async function chooseHotel(name) {
+  if (!name || hotelBusy || busy || !trip) return;
+  hotelBusy = true; hotelNote = "Ставлю выбранный отель и пересчитываю сумму.";
+  renderHotelTalk();
+  const tripId = trip.trip_id, id = selectedId;
+  try {
+    const data = await post("/api/hotel-choose", { trip_id: tripId, option_id: id, hotel_name: name, using_twin: !!trip.usingTwin });
+    if (data.error) throw new Error(data.error);
+    const twin = trip.twin, twinLoading = trip.twinLoading, usingTwin = trip.usingTwin, mainOptions = trip.mainOptions, mainSelected = trip.mainSelected;
+    trip = { ...trip, ...data, twin, twinLoading, usingTwin, mainOptions, mainSelected };
+    if (usingTwin) trip.twin = { ...(twin || {}), options: data.options, weather: data.weather || twin?.weather };
+    hotelSuggest = null;
+    hotelNote = data.hotel_choice?.text || "Отель обновлён.";
+    opened.delete(`${id}:hotel`);
+    hotelBusy = false;
+    paint(); loadLinks("auto"); loadCrashPrice(); loadHotels();
+  } catch (err) {
+    hotelBusy = false;
+    hotelNote = err.message || "Отель не сменился. Попробуйте ещё раз.";
+    renderHotelTalk();
+  }
 }
 
 (async function restore() {

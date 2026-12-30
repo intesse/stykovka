@@ -33,12 +33,17 @@ def _party_price(variant: dict[str, Any]) -> float:
     return _money(variant.get("price"))
 
 
-def stay_from_legs(outbound: dict[str, Any], inbound: dict[str, Any], date_from: str, date_to: str) -> tuple[str, str, list[str]]:
+def stay_from_legs(
+    outbound: dict[str, Any], inbound: dict[str, Any], date_from: str, date_to: str
+) -> tuple[str | None, str | None, list[str]]:
     notes: list[str] = []
     arr = _dt(outbound.get("arrival_at"))
     dep_back = _dt(inbound.get("departure_at"))
     check_in = date_from
     check_out = date_to
+    if arr and dep_back and arr.date() == dep_back.date() and arr < dep_back:
+        notes.append("Приезд и обратный путь в один день, ночевать не нужно.")
+        return None, None, notes
     if arr:
         check_in = arr.date().isoformat()
         if arr.hour < 6:
@@ -65,8 +70,10 @@ def stay_from_legs(outbound: dict[str, Any], inbound: dict[str, Any], date_from:
     return check_in, check_out, notes
 
 
-def _nights(check_in: str, check_out: str) -> int:
-    return max(1, (datetime.fromisoformat(check_out) - datetime.fromisoformat(check_in)).days)
+def _nights(check_in: str | None, check_out: str | None) -> int:
+    if not check_in or not check_out:
+        return 0
+    return max(0, (datetime.fromisoformat(check_out) - datetime.fromisoformat(check_in)).days)
 
 
 def crash_test(option: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any] | None:
@@ -86,6 +93,7 @@ def crash_test(option: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any] 
     late_at = None
     dates_at = None
     miss_at = None
+    no_stay_at = None
     broken_in = broken_out = None
     steps = int(round(horizon * 2))
     for step in range(0, steps + 1):
@@ -99,6 +107,8 @@ def crash_test(option: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any] 
         if dates_at is None and (check_in, check_out) != (base_in, base_out):
             dates_at = hours
             broken_in, broken_out = check_in, check_out
+            if check_in is None:
+                no_stay_at = hours
         if moment >= back:
             miss_at = hours
             break
@@ -111,7 +121,12 @@ def crash_test(option: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any] 
         parts.append("Приезд уже после 22:00, отелю понадобится поздний заезд.")
     elif late_at is not None and (dates_at is None or late_at < dates_at):
         parts.append(f"Через {_hours_text(late_at)} приезд будет после 22:00, отелю понадобится поздний заезд.")
-    if dates_at is not None:
+    if no_stay_at is not None:
+        parts.append(
+            f"Через {_hours_text(no_stay_at)} приезд и обратный путь окажутся в один день. "
+            "Ночевать уже не нужно, новый отель не предлагаю."
+        )
+    elif dates_at is not None:
         parts.append(f"Через {_hours_text(dates_at)} заезд сдвинется на {broken_in}. Текущая ночь уже не подойдёт.")
     if miss_at is not None:
         parts.append(f"Через {_hours_text(miss_at)} можно не успеть на обратный путь.")
@@ -121,6 +136,8 @@ def crash_test(option: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any] 
         "late_checkin_hours": late_at,
         "dates_break_hours": dates_at,
         "miss_return_hours": miss_at,
+        "no_stay": no_stay_at is not None,
+        "no_stay_hours": no_stay_at,
         "broken_check_in": broken_in,
         "broken_check_out": broken_out,
         "base_check_in": base_in,
@@ -317,7 +334,9 @@ def agent_checks(option: dict[str, Any], brief: dict[str, Any], weather: dict[st
     extra = option.get("extra_night") or {}
     if extra.get("text"):
         checks.append({"level": "warn" if extra.get("available") and (extra.get("delta") or 0) > 0 else "ok", "text": extra["text"]})
-    if hotel and hotel.get("breakfast"):
+    if option.get("nights") == 0:
+        checks.append({"level": "ok", "text": "Приезд и обратный путь в один день, ночевать не нужно."})
+    elif hotel and hotel.get("breakfast"):
         checks.append({"level": "ok", "text": "Завтрак входит в цену номера."})
     if hotel and hotel.get("free_cancellation"):
         checks.append({"level": "ok", "text": "У отеля бесплатная отмена: план можно пересобрать без штрафа. Срок отмены смотрите на Туту."})
@@ -353,8 +372,8 @@ def _reprice(option: dict[str, Any], brief: dict[str, Any]) -> None:
     hotel = option.get("hotel") or {}
     outbound = option.get("outbound") or {}
     inbound = option.get("inbound") or {}
-    nights = option.get("nights") or 1
-    option["food_buffer"] = FOOD_PER_PERSON_DAY * int(brief["adults"]) * nights
+    nights = 1 if option.get("nights") is None else int(option.get("nights") or 0)
+    option["food_buffer"] = FOOD_PER_PERSON_DAY * int(brief["adults"]) * max(nights, 1)
     option["total"] = round((outbound.get("price_party") or 0) + (inbound.get("price_party") or 0) + (hotel.get("price") or 0))
     option["budget_left"] = None if not brief.get("budget_rub") else round(brief["budget_rub"] - option["total"])
 
@@ -372,11 +391,11 @@ def build_option(
     if not outbound or not inbound:
         return None
     check_in, check_out, notes = stay_from_legs(outbound, inbound, brief["date_from"], brief["date_to"])
-    hotel = pick_hotel(hotels, "cheap" if key == "cheap" else "calm")
+    nights = _nights(check_in, check_out)
+    hotel = None if nights == 0 else pick_hotel(hotels, "cheap" if key == "cheap" else "calm")
     slim_out = slim_leg(outbound)
     slim_in = slim_leg(inbound)
-    slim_h = slim_hotel(hotel)
-    nights = _nights(check_in, check_out)
+    slim_h = slim_hotel(hotel) if hotel else None
     option = {
         "id": key,
         "title": title,
@@ -421,7 +440,11 @@ def _hotel_pick(hotels: list[dict[str, Any]], key: str) -> dict[str, Any] | None
     prices = [p for p in (_money((h.get("best_offer") or {}).get("price")) for h in hotels) if p > 0]
     if not prices:
         return None
-    rule = "низкая цена с поправкой на оценку" if key == "cheap" else "высокая оценка, завтрак и бесплатная отмена"
+    rule = (
+        "низкая цена с поправкой на оценку"
+        if key == "cheap"
+        else "сначала оценка и завтрак, цена тоже учитывается"
+    )
     return {"considered": len(hotels), "cheapest": round(min(prices)), "rule": rule}
 
 
@@ -464,12 +487,16 @@ def assemble(brief: dict[str, Any], exclude: dict[str, Any] | None = None) -> di
     stay_in, stay_out = date_from, date_to
     if calm_out and calm_in:
         stay_in, stay_out, _ = stay_from_legs(calm_out, calm_in, date_from, date_to)
+        if not stay_in or not stay_out:
+            stay_in, stay_out = date_from, date_to
 
     hotel_cache: dict[tuple[str, str], list[dict[str, Any]]] = {
         (date_from, date_to): hotels_guess.get("hotels") or []
     }
 
-    def hotels_for(check_in: str, check_out: str) -> list[dict[str, Any]]:
+    def hotels_for(check_in: str | None, check_out: str | None) -> list[dict[str, Any]]:
+        if not check_in or not check_out:
+            return []
         key = (check_in, check_out)
         if key not in hotel_cache:
             hotel_cache[key] = search_hotels(dest, check_in, check_out, adults).get("hotels") or []
@@ -602,6 +629,7 @@ def rescue(payload: dict[str, Any], option_id: str, kind: str, hours: float = 4)
             delayed["outbound"], delayed["inbound"], brief["date_from"], brief["date_to"]
         )
         stay_changed = check_in != delayed.get("original_check_in") or check_out != delayed.get("original_check_out")
+        nights = _nights(check_in, check_out)
         if not stay_changed:
             # Вернулись к исходным датам: возвращаем исходный отель и его цену.
             delayed["hotel"] = delayed.get("original_hotel")
@@ -614,8 +642,13 @@ def rescue(payload: dict[str, Any], option_id: str, kind: str, hours: float = 4)
         delayed["check_in"] = check_in
         delayed["check_out"] = check_out
         delayed["stay_notes"] = notes
-        delayed["nights"] = _nights(check_in, check_out)
-        if stay_changed:
+        delayed["nights"] = nights
+        if stay_changed and nights == 0:
+            delayed["hotel"] = None
+            delayed["extra_night"] = None
+            delayed["checkout"] = {}
+            hotel_changed = True
+        elif stay_changed:
             hotels = search_hotels(brief["destination"], check_in, check_out, int(brief["adults"])).get("hotels") or []
             prefer = "cheap" if delayed.get("id") == "cheap" else "calm"
             hotel = slim_hotel(pick_hotel(hotels, prefer))
@@ -639,6 +672,11 @@ def rescue(payload: dict[str, Any], option_id: str, kind: str, hours: float = 4)
         delayed["checks"] = agent_checks(delayed, brief, payload.get("weather") or {})
         if not hours:
             pass
+        elif stay_changed and nights == 0:
+            delayed["checks"].insert(
+                0,
+                {"level": "warn", "text": "Приезд и обратный путь в один день. Ночевать уже не нужно, отель из поездки убран."},
+            )
         elif stay_changed and hotel_changed:
             delayed["checks"].insert(
                 0,
@@ -668,7 +706,9 @@ def rescue(payload: dict[str, Any], option_id: str, kind: str, hours: float = 4)
         payload.pop("rescue", None)
         return payload
     late = f"Приезд позже на {_hours_text(hours)}."
-    if stay_changed and hotel_changed:
+    if stay_changed and delayed.get("nights") == 0:
+        text = f"{late} Ночевать уже не нужно: обратный путь в тот же день, отель из поездки убран."
+    elif stay_changed and hotel_changed:
         text = f"{late} Отель перенесён на {delayed['check_in']} и пересчитан."
     elif stay_changed:
         text = f"{late} Даты отеля изменились, но замена не нашлась."
@@ -697,6 +737,12 @@ def price_broken_stay(payload: dict[str, Any], option_id: str) -> dict[str, Any]
     brief = payload["brief"]
     option = next((item for item in payload.get("options") or [] if item["id"] == option_id), None)
     crash = (option or {}).get("crash") or {}
+    if crash.get("no_stay"):
+        return {
+            "available": False,
+            "no_stay": True,
+            "text": "При таком опоздании ночевать уже не нужно: обратный путь в тот же день. Новый отель не предлагаю.",
+        }
     if not option or not crash.get("broken_check_in") or not crash.get("broken_check_out"):
         return {"available": False, "text": "Даты отеля в пределах проверки не меняются."}
     hotels = search_hotels(
@@ -719,6 +765,83 @@ def price_broken_stay(payload: dict[str, Any], option_id: str) -> dict[str, Any]
             f"На даты с {crash['broken_check_in']} живой поиск даёт «{hotel['name']}» за {int(hotel['price'])} ₽."
         ),
     }
+
+
+def _public_hotel(hotel: dict[str, Any], current_name: str | None = None) -> dict[str, Any]:
+    return {
+        "name": hotel.get("name"),
+        "stars": hotel.get("stars"),
+        "rating": hotel.get("rating"),
+        "address": hotel.get("address"),
+        "price": hotel.get("price"),
+        "room_name": hotel.get("room_name"),
+        "breakfast": bool(hotel.get("breakfast")),
+        "free_cancellation": bool(hotel.get("free_cancellation")),
+        "current": _same_hotel_name(hotel.get("name"), current_name),
+    }
+
+
+def list_stay_hotels(payload: dict[str, Any], option: dict[str, Any]) -> dict[str, Any]:
+    brief = payload.get("brief") or {}
+    check_in, check_out = option.get("check_in"), option.get("check_out")
+    cached = option.get("hotel_choices") or {}
+    if cached.get("check_in") == check_in and cached.get("check_out") == check_out and cached.get("hotels"):
+        hotels = cached["hotels"]
+    else:
+        raw = search_hotels(brief["destination"], check_in, check_out, int(brief["adults"])).get("hotels") or []
+        hotels = [slim_hotel(item) for item in raw if slim_hotel(item) and slim_hotel(item).get("name")]
+        option["hotel_choices"] = {"check_in": check_in, "check_out": check_out, "hotels": hotels}
+    current = (option.get("hotel") or {}).get("name")
+    public = [_public_hotel(item, current) for item in hotels if item.get("price")]
+    public.sort(key=lambda item: (not item["current"], -(float(item.get("rating") or 0)), float(item.get("price") or 0)))
+    return {
+        "check_in": check_in,
+        "check_out": check_out,
+        "current": current,
+        "hotels": public,
+        "text": (
+            f"На {check_in}–{check_out} живой поиск Туту вернул {len(public)} отелей."
+            if public
+            else "На эти даты живой поиск Туту не вернул отели."
+        ),
+    }
+
+
+def choose_hotel(payload: dict[str, Any], option_id: str, hotel_name: str) -> dict[str, Any]:
+    brief = payload.get("brief") or {}
+    option = next((item for item in payload.get("options") or [] if item.get("id") == option_id), None)
+    if not option:
+        raise ValueError("Вариант не найден")
+    listing = list_stay_hotels(payload, option)
+    raw = (option.get("hotel_choices") or {}).get("hotels") or []
+    chosen = next((item for item in raw if _same_hotel_name(item.get("name"), hotel_name)), None)
+    if not chosen:
+        raise ValueError("Этого отеля нет в живой выдаче на даты поездки")
+    option["hotel"] = chosen
+    option.pop("agent_note", None)
+    option.pop("links", None)
+    departure = search_hotels(
+        brief["destination"], brief["date_from"], brief["date_to"], int(brief["adults"])
+    ).get("hotels") or []
+    option["extra_night"] = extra_night_compare(
+        chosen, departure, brief["date_from"], brief["date_to"], option["check_in"], option["check_out"]
+    )
+    _reprice(option, brief)
+    option["checks"] = agent_checks(option, brief, payload.get("weather") or {})
+    option["crash"] = crash_test(option, brief)
+    option.setdefault("pick", {})["hotel"] = {
+        "considered": len(listing.get("hotels") or []),
+        "cheapest": min((item["price"] for item in listing.get("hotels") or []), default=chosen.get("price")),
+        "rule": "отель выбран после обсуждения, из живой выдачи Туту",
+    }
+    attach_checkout(option)
+    payload["hotel_choice"] = {
+        "option_id": option_id,
+        "name": chosen.get("name"),
+        "price": chosen.get("price"),
+        "text": f"В поездку поставлен «{chosen['name']}» за {int(chosen.get('price') or 0)} ₽. Это живая цена Туту, бронь не создавалась.",
+    }
+    return payload
 
 
 def json_clone(value: Any) -> Any:

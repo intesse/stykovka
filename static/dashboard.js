@@ -7,9 +7,9 @@ const EVENTS = { ...STEPS, brief_parsed: "Фраза разобрана", option
 
 async function load() {
   const d = await (await fetch("/api/dashboard")).json(), m = d.metrics;
-  $("intro").textContent = `Событий: ${d.events_total}, запросов: ${m.queries}. Переход на Туту означает открытую ссылку, а не оплату. Разница цены отеля берётся из живого сравнения Туту, если тот же отель нашёлся на даты от выезда.`;
-  $("saved").innerHTML = `<b>${m.saved_rubles == null ? "—" : money(m.saved_rubles)}</b><p>столько отелю не отдали за ночь в дороге. Сейчас ${m.saved_trips} из ${m.assembled_trips} собранных поездок, где тот же отель на даты от выезда стоил дороже.</p>`;
-  $("star").innerHTML = `<b>${m.north_star == null ? "0" : pct(m.north_star)}</b><p>запросов закончились полной поездкой: в одном варианте открыты все три ссылки. Сейчас ${m.full_trips} из ${m.queries}.</p>`;
+  $("intro").textContent = `Событий: ${d.events_total}, запросов: ${m.queries}. Это тестовые прогоны, не покупки. Открытая ссылка на Туту не означает оплату.`;
+  $("star").innerHTML = `<b>${m.north_star == null ? "0" : pct(m.north_star)}</b><p>главная метрика: запросов, после которых в одном варианте открыты все три ссылки. Сейчас ${m.full_trips} из ${m.queries}.</p>`;
+  $("saved").innerHTML = `<b>${m.saved_rubles == null ? "—" : money(m.saved_rubles)}</b><p>столько можно не платить отелю за ночь в дороге. Это живая разница цены на ${m.saved_trips} из ${m.assembled_trips} собранных поездок, где тот же отель на даты от выезда стоил дороже. Покупки в этой сумме нет.</p>`;
   const top = Math.max(1, ...d.funnel.map((s) => s.count));
   $("funnel").innerHTML = d.funnel.map((s) => `<div><p><span>${esc(STEPS[s.step])}</span><b>${s.count}</b></p><i style="width:${(s.count / top) * 100}%"></i></div>`).join("") + "<p>Считаем уникальные браузеры.</p>";
   $("guard").innerHTML = [

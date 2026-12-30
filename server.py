@@ -11,9 +11,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from agent import ask, build_facts, grounded, sense_ok
+from agent import ask, build_facts, discuss_hotel, grounded, sense_ok
 from llm import explain_stitch, parse_query
-from planner import assemble, attach_checkout, attach_crash, build_twin, crash_test, price_broken_stay, rescue
+from planner import assemble, attach_checkout, attach_crash, build_twin, choose_hotel, crash_test, list_stay_hotels, price_broken_stay, rescue
 from store import ALLOWED_EVENTS, dashboard, get_trip, log_event, save_trip, update_trip
 
 ROOT = Path(__file__).resolve().parent
@@ -45,7 +45,7 @@ def _ensure_crash(payload: dict) -> None:
     for option in payload.get("options") or []:
         price = ((option.get("crash") or {}).get("broken_price"))
         option["crash"] = crash_test(option, brief)
-        if price:
+        if price and not option["crash"].get("no_stay"):
             option["crash"]["broken_price"] = price
     twin = payload.get("twin") or {}
     if twin.get("options"):
@@ -282,6 +282,74 @@ class Handler(SimpleHTTPRequestHandler):
                     option.setdefault("crash", crash)["broken_price"] = price
                     update_trip(trip["id"], trip["payload"])
                 self._json(200, price)
+                return
+            if path == "/api/hotels":
+                trip = get_trip(body.get("trip_id") or "")
+                if not trip:
+                    self._json(404, {"error": "Поездка не найдена"})
+                    return
+                view = _view(trip["payload"], bool(body.get("using_twin")))
+                option = next((item for item in view.get("options") or [] if item["id"] == (body.get("option_id") or "")), None)
+                if not option:
+                    self._json(404, {"error": "Вариант не найден"})
+                    return
+                try:
+                    listing = list_stay_hotels(view, option)
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+                    listing = {"hotels": [], "text": "Живой поиск отелей Туту сейчас не ответил."}
+                update_trip(trip["id"], trip["payload"])
+                self._json(200, listing)
+                return
+            if path == "/api/hotel-ask":
+                trip = get_trip(body.get("trip_id") or "")
+                question = str(body.get("question") or "").strip()[:400]
+                if not trip or not question:
+                    self._json(400, {"error": "Нет поездки или вопроса"})
+                    return
+                view = _view(trip["payload"], bool(body.get("using_twin")))
+                option = next((item for item in view.get("options") or [] if item["id"] == (body.get("option_id") or "")), None)
+                if not option:
+                    self._json(404, {"error": "Вариант не найден"})
+                    return
+                try:
+                    listing = list_stay_hotels(view, option)
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+                    listing = {"hotels": [], "text": "Живой поиск отелей Туту сейчас не ответил."}
+                result = discuss_hotel(view, option["id"], question, listing.get("hotels") or [], body.get("history"))
+                result["hotels"] = listing.get("hotels") or []
+                update_trip(trip["id"], trip["payload"])
+                log_event(session_id, "agent_asked", {"topic": "hotel", "by": result["by"], "action": "hotel"}, trip["id"])
+                self._json(200, result)
+                return
+            if path == "/api/hotel-choose":
+                trip = get_trip(body.get("trip_id") or "")
+                if not trip:
+                    self._json(404, {"error": "Поездка не найдена"})
+                    return
+                using_twin = bool(body.get("using_twin"))
+                view = _view(trip["payload"], using_twin)
+                try:
+                    updated = choose_hotel(view, body.get("option_id") or "", str(body.get("hotel_name") or ""))
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                    return
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+                    self._json(200, {"error": "Не удалось поставить отель: живой поиск Туту не ответил."})
+                    return
+                if using_twin:
+                    twin_text = (trip["payload"].get("twin") or {}).get("text")
+                    trip["payload"]["twin"] = {**updated, "text": twin_text or updated.get("text")}
+                    update_trip(trip["id"], trip["payload"])
+                    updated = trip["payload"]["twin"]
+                else:
+                    if trip["payload"].get("twin") and not updated.get("twin"):
+                        updated["twin"] = trip["payload"]["twin"]
+                    update_trip(trip["id"], updated)
+                updated["trip_id"] = trip["id"]
+                self._json(200, updated)
                 return
             if path == "/api/checkout":
                 log_event(
