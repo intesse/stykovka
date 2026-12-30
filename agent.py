@@ -257,7 +257,13 @@ def by_rules(trip: dict[str, Any], option: dict[str, Any], question: str, topic:
         days = (trip.get("weather") or {}).get("days") or []
         if not days:
             return reply("weather", "Погоду сейчас получить не удалось.")
-        when = "Прогноза ещё нет, год назад было" if trip["weather"].get("mode") == "climate" else "По прогнозу"
+        weather = trip.get("weather") or {}
+        if weather.get("mode") == "climate" and weather.get("fallback") == "failed":
+            when = "Прогноз сейчас не загрузился, год назад было"
+        elif weather.get("mode") == "climate":
+            when = "Прогноза ещё нет, год назад было"
+        else:
+            when = "По прогнозу"
         return reply("weather", f"{when}: " + ", ".join(f"{_day(d['date'])} от {round(d['tmin'])}° до {round(d['tmax'])}°" for d in days if d.get("tmax") is not None) + ".")
     if topic == "inbound" or (not topic and has("обратн", "назад", "домой")):
         return reply("inbound", _leg_answer(option, "inbound"))

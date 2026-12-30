@@ -58,19 +58,22 @@ def weather_for_stay(city: str, check_in: str, check_out: str) -> dict[str, Any]
     }
     qs = urllib.parse.urlencode(params)
 
+    forecast_failed = False
     if end <= horizon:
         try:
             days = _daily(f"https://api.open-meteo.com/v1/forecast?{qs}")
-            return {
-                "ok": True,
-                "mode": "forecast",
-                "source": "Open-Meteo",
-                "place": place.get("name") or city,
-                "days": days,
-                "note": "Прогноз Open-Meteo.",
-            }
+            if days and any(item.get("tmax") is not None for item in days):
+                return {
+                    "ok": True,
+                    "mode": "forecast",
+                    "source": "Open-Meteo",
+                    "place": place.get("name") or city,
+                    "days": days,
+                    "note": "Прогноз Open-Meteo.",
+                }
+            forecast_failed = True
         except Exception:
-            pass
+            forecast_failed = True
 
     last_year_start = start.replace(year=start.year - 1)
     last_year_end = end.replace(year=end.year - 1)
@@ -90,7 +93,12 @@ def weather_for_stay(city: str, check_in: str, check_out: str) -> dict[str, Any]
         "source": "Open-Meteo Archive",
         "place": place.get("name") or city,
         "days": shifted,
-        "note": "Прогноз на эти даты ещё недоступен. Показана погода тех же дат прошлого года.",
+        "fallback": "failed" if forecast_failed else "horizon",
+        "note": (
+            "Прогноз сейчас не загрузился. Показана погода тех же дат прошлого года."
+            if forecast_failed
+            else "Прогноз на эти даты ещё недоступен. Показана погода тех же дат прошлого года."
+        ),
     }
 
 
