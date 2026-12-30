@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Стыковка: поездка, которая не разваливается</title>
+  <meta name="theme-color" content="#101b52" />
+  <link rel="stylesheet" href="/styles.css?v=36" />
+</head>
+<body>
+  <main id="home" class="home">
+    <header class="bar">
+      <a class="brand" href="/">Стыковка</a>
+      <p class="live">Живые цены Туту</p>
+    </header>
+    <div class="home-main">
+      <h1>Поездка, которая не&nbsp;разваливается</h1>
+      <p class="lead">Билеты, отель и планы связаны между собой. Задержали рейс, и всё пересчиталось.</p>
+      <form id="plan-form" class="ask">
+        <label for="query">Скажите, куда, когда, сколько вас и какой бюджет</label>
+        <div class="ask-row">
+          <textarea id="query" name="query" rows="1" placeholder="Казань 9–11 января, вдвоём из Москвы, до 45 000 ₽"></textarea>
+          <button type="submit" class="go">Собрать поездку</button>
+        </div>
+      </form>
+      <div class="examples">
+        <button type="button" data-q="Казань 9–11 января, вдвоём из Москвы, до 45 000 ₽">Казань на два дня, вдвоём</button>
+        <button type="button" data-q="Петербург 15–17 января, вдвоём из Москвы, до 40 000 ₽">Петербург в январе</button>
+        <button type="button" data-q="Сочи 16–19 января, 1 взрослый из Москвы, до 50 000">Сочи в одиночку</button>
+      </div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+      <p class="benefit">Если ночь проходит в дороге, отелю за неё не платите: отель начинается с дня приезда.</p>
+    </div>
+    <p class="home-foot">Оплата на Туту · паспорт сюда не вводится · если приезд сдвинется, план пересчитается</p>
+    <div class="horizon" aria-hidden="true">
+      <div class="h-road"><span>Ночь в дороге</span></div>
+      <div class="h-hotel"><span>Отель с дня приезда</span></div>
+    </div>
+  </main>
+  <main id="trip" class="trip" hidden></main>
+  <script src="/app.js?v=36"></script>
+</body>
+</html>

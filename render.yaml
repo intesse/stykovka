@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: stykovka
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: ZHIPUAI_API_KEY
+        sync: false
