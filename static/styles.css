@@ -201,9 +201,11 @@ summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .dash { padding: 10px var(--edge) 70px; }
 .dash h1 { font-size: clamp(32px, 4.2vw, 58px); line-height: 1.06; letter-spacing: -.03em; max-width: 18ch; }
 .dash > p { max-width: 68ch; margin-top: 14px; }
+.review-note { max-width: 72ch; padding: 14px 16px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); border-radius: 12px; }
 .star { margin: 28px 0 18px; display: grid; grid-template-columns: auto 1fr; gap: 14px 36px; align-items: center; background: var(--signal); border-radius: 14px; padding: 26px 32px; }
 .star-next { background: #fff; box-shadow: inset 0 0 0 1px var(--line); margin-bottom: 46px; }
 .star b { font-size: clamp(48px, 7vw, 96px); line-height: 1; font-weight: 780; letter-spacing: -.05em; }
+.star b.quiet { font-size: clamp(28px, 4vw, 42px); letter-spacing: 0; }
 .star p { max-width: 52ch; }
 .dash-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 46px clamp(28px, 5vw, 72px); }
 .dash-grid h2 { overflow-wrap: anywhere; }
