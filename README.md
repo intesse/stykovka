@@ -39,6 +39,8 @@ python3 server.py
 - Продукт: https://stykovka.onrender.com
 - Дашборд: https://stykovka.onrender.com/dashboard
 - Репозиторий: https://github.com/intesse/stykovka
+- Видео: [docs/stykovka-demo.mp4](docs/stykovka-demo.mp4)
+- Презентация: [docs/Стыковка.pptx](docs/Стыковка.pptx)
 
 Деплой на Render: `Dockerfile` и `render.yaml`. На бесплатном плане сервис засыпает после 15 минут простоя и поднимается около минуты. Локальная SQLite при этом обнуляется, поэтому перед показом дашборда нужно заново пройти несколько тестовых сборок. На самом дашборде это написано для проверки: пустые цифры после сна не означают, что трекинг сломан.
 
