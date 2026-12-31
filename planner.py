@@ -844,6 +844,170 @@ def choose_hotel(payload: dict[str, Any], option_id: str, hotel_name: str) -> di
     return payload
 
 
+def _leg_id(leg: dict[str, Any] | None) -> str:
+    if not leg:
+        return ""
+    if leg.get("offer_id"):
+        return str(leg["offer_id"])
+    return "|".join(
+        [
+            str(leg.get("transport") or ""),
+            str(leg.get("departure_at") or ""),
+            str(leg.get("train_number") or leg.get("flight_number") or ""),
+            str(int(leg.get("price_party") or 0)),
+        ]
+    )
+
+
+def _same_leg(left: dict[str, Any] | None, right: dict[str, Any] | None) -> bool:
+    if not left or not right:
+        return False
+    if left.get("offer_id") and right.get("offer_id") and left.get("offer_id") == right.get("offer_id"):
+        return True
+    return _leg_id(left) == _leg_id(right)
+
+
+def _leg_title(leg: dict[str, Any]) -> str:
+    vehicle = {"avia": "Самолёт", "railway": "Поезд", "rail": "Поезд", "bus": "Автобус", "etrain": "Электричка"}.get(
+        leg.get("transport") or "", "Дорога"
+    )
+    number = leg.get("train_number") or leg.get("flight_number") or ""
+    carrier = ", ".join(leg.get("carriers") or [])
+    return " ".join(part for part in (vehicle, str(number), carrier) if part)
+
+
+def _public_leg(leg: dict[str, Any], current: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "id": _leg_id(leg),
+        "transport": leg.get("transport"),
+        "title": _leg_title(leg),
+        "departure_at": leg.get("departure_at"),
+        "arrival_at": leg.get("arrival_at"),
+        "duration_min": leg.get("duration_min"),
+        "price": leg.get("price_party"),
+        "service_class": leg.get("service_class"),
+        "current": _same_leg(leg, current),
+    }
+
+
+def list_legs(payload: dict[str, Any], option: dict[str, Any], exclude: dict[str, Any] | None = None) -> dict[str, Any]:
+    brief = payload.get("brief") or {}
+    adults = int(brief["adults"])
+    cache = payload.setdefault("leg_choices", {})
+
+    def load(side: str, origin: str, dest: str, date: str) -> list[dict[str, Any]]:
+        cached = cache.get(side) or {}
+        if cached.get("date") == date and cached.get("legs"):
+            legs = cached["legs"]
+        else:
+            raw = search_multitransport(origin, dest, date, adults).get("variants") or []
+            legs = [slim_leg(item) for item in raw if slim_leg(item) and _variant_ok(item)]
+            cache[side] = {"date": date, "legs": legs}
+        if exclude and exclude.get(side):
+            legs = [item for item in legs if not _same_leg(item, exclude.get(side))]
+        return legs
+
+    outbound = load("outbound", brief["origin"], brief["destination"], brief["date_from"])
+    inbound = load("inbound", brief["destination"], brief["origin"], brief["date_to"])
+    current_out, current_in = option.get("outbound"), option.get("inbound")
+    public_out = [_public_leg(item, current_out) for item in outbound]
+    public_in = [_public_leg(item, current_in) for item in inbound]
+    public_out.sort(key=lambda item: (not item["current"], item.get("departure_at") or ""))
+    public_in.sort(key=lambda item: (not item["current"], item.get("departure_at") or ""))
+    return {
+        "outbound": public_out[:12],
+        "inbound": public_in[:12],
+        "text": (
+            f"Живой поиск Туту: туда {len(public_out)} вариантов, обратно {len(public_in)}. "
+            "Цены на всю компанию. Можно поставить другой поезд или самолёт, бронь не создаётся."
+        ),
+    }
+
+
+def choose_leg(
+    payload: dict[str, Any],
+    option_id: str,
+    side: str,
+    leg_id: str,
+    exclude: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if side not in {"outbound", "inbound"}:
+        raise ValueError("Можно сменить только дорогу туда или обратно")
+    brief = payload.get("brief") or {}
+    option = next((item for item in payload.get("options") or [] if item.get("id") == option_id), None)
+    if not option:
+        raise ValueError("Вариант не найден")
+    listing = list_legs(payload, option, exclude)
+    raw = ((payload.get("leg_choices") or {}).get(side) or {}).get("legs") or []
+    if exclude and exclude.get(side):
+        raw = [item for item in raw if not _same_leg(item, exclude.get(side))]
+    chosen = next((item for item in raw if _leg_id(item) == str(leg_id)), None)
+    if not chosen:
+        raise ValueError("Этого рейса нет в живой выдаче Туту")
+    option[side] = chosen
+    option.pop("agent_note", None)
+    option.pop("links", None)
+    option.pop("hotel_choices", None)
+    if side == "outbound":
+        option.pop("delay_hours", None)
+        option["original_arrival_at"] = chosen.get("arrival_at")
+    check_in, check_out, notes = stay_from_legs(
+        option["outbound"], option["inbound"], brief["date_from"], brief["date_to"]
+    )
+    option["check_in"] = check_in
+    option["check_out"] = check_out
+    option["nights"] = _nights(check_in, check_out)
+    option["stay_notes"] = notes
+    hotel_note = ""
+    if option["nights"] == 0:
+        option["hotel"] = None
+        hotel_note = " После смены дороги ночевать уже не нужно."
+    else:
+        raw_hotels = search_hotels(brief["destination"], check_in, check_out, int(brief["adults"])).get("hotels") or []
+        slimmed = [slim_hotel(item) for item in raw_hotels if slim_hotel(item)]
+        current_name = (option.get("hotel") or {}).get("name")
+        kept = next((item for item in slimmed if _same_hotel_name(item.get("name"), current_name)), None)
+        prefer = "cheap" if option.get("id") == "cheap" else "calm"
+        option["hotel"] = kept or slim_hotel(pick_hotel(raw_hotels, prefer))
+        option["hotel_choices"] = {"check_in": check_in, "check_out": check_out, "hotels": slimmed}
+        if kept:
+            hotel_note = f" Отель «{kept['name']}» оставлен на новые даты, {int(kept.get('price') or 0)} ₽."
+        elif option.get("hotel"):
+            hotel_note = f" Даты отеля пересчитаны, поставлен «{option['hotel']['name']}»."
+        else:
+            hotel_note = " На новые даты отель в живой выдаче не нашёлся."
+    departure = search_hotels(
+        brief["destination"], brief["date_from"], brief["date_to"], int(brief["adults"])
+    ).get("hotels") or []
+    option["extra_night"] = extra_night_compare(
+        option.get("hotel"), departure, brief["date_from"], brief["date_to"], option.get("check_in"), option.get("check_out")
+    )
+    _reprice(option, brief)
+    try:
+        weather = payload.get("weather") or {}
+    except Exception:  # noqa: BLE001
+        weather = {}
+    option["checks"] = agent_checks(option, brief, weather)
+    option["crash"] = crash_test(option, brief)
+    option.setdefault("pick", {})[side] = {
+        "considered": len(listing.get(side) or []),
+        "cheapest": min((item["price"] for item in listing.get(side) or [] if item.get("price")), default=chosen.get("price_party")),
+        "rule": "рейс выбран вручную из живой выдачи Туту",
+    }
+    attach_checkout(option)
+    title = _leg_title(chosen)
+    payload["leg_choice"] = {
+        "option_id": option_id,
+        "side": side,
+        "id": _leg_id(chosen),
+        "text": (
+            f"В поездку поставлен {title} за {int(chosen.get('price_party') or 0)} ₽. "
+            f"Это живая цена Туту, бронь не создавалась.{hotel_note}"
+        ),
+    }
+    return payload
+
+
 def json_clone(value: Any) -> Any:
     import json
 

@@ -12,6 +12,7 @@ let trip = null, selectedId = null, busy = false, axis = null, message = "";
 const opened = new Set();
 let talk = [], thinking = false;
 let hotelTalk = [], hotelBusy = false, hotelChoices = [], hotelSuggest = null, hotelNote = "";
+let roadBusy = false, roadChoices = { outbound: [], inbound: [] }, roadNote = "";
 let trustLimit = 3000;
 try { trustLimit = Number(localStorage.getItem("stykovka_limit") || 3000) || 3000; } catch { /* лимит остаётся 3000 */ }
 
@@ -82,10 +83,11 @@ form.addEventListener("submit", async (e) => {
 function openTrip(data) {
   trip = data; message = ""; opened.clear(); talk = [];
   hotelTalk = []; hotelChoices = []; hotelSuggest = null; hotelNote = "";
+  roadChoices = { outbound: [], inbound: [] }; roadNote = "";
   selectedId = trip.options[0].id;
   history.replaceState(null, "", "#" + trip.trip_id);
   home.hidden = true; tripEl.hidden = false; scrollTo(0, 0);
-  render(); loadLinks("auto"); loadTwin(); loadCrashPrice(); loadHotels();
+  render(); loadLinks("auto"); loadTwin(); loadCrashPrice(); loadHotels(); loadLegs();
 }
 function goHome() { history.replaceState(null, "", "/"); tripEl.hidden = true; home.hidden = false; if (trip?.brief?.query) queryInput.value = trip.brief.query; queryInput.focus(); }
 
@@ -98,7 +100,7 @@ async function loadLinks(source) {
   try {
     const r = await post("/api/select", { trip_id: tripId, option_id: id, source, using_twin: !!trip.usingTwin });
     const o = trip.trip_id === tripId && trip.options.find((x) => x.id === id);
-    if (o && r.option) { o.links = r.option.checkout; if (selectedId === id) renderBody(); }
+    if (o && r.option) { o.links = r.option.checkout; if (selectedId === id) { renderBody(); renderRoadTalk(); } }
   } catch { message = "Ссылки на Туту не загрузились. Обновите страницу."; renderHint(); }
 }
 
@@ -156,13 +158,15 @@ function render() {
       </section>
     </div>
     <div class="trip-body" id="body"></div>
+    <section class="road-talk" id="road-talk" aria-label="Выбрать дорогу"></section>
     <section class="hotel-talk" id="hotel-talk" aria-label="Обсудить отель"></section>`;
   $("edit").onclick = goHome;
   tripEl.querySelectorAll(".packs button").forEach((btn) => { btn.onclick = () => {
     if (busy || btn.dataset.id === selectedId) return;
     selectedId = btn.dataset.id; message = "";
     hotelTalk = []; hotelChoices = []; hotelSuggest = null; hotelNote = "";
-    paint(); loadLinks("user"); loadCrashPrice(); loadHotels();
+    roadChoices = { outbound: [], inbound: [] }; roadNote = "";
+    paint(); loadLinks("user"); loadCrashPrice(); loadHotels(); loadLegs();
   }; });
   bindJoint(); bindAgent();
   paint();
@@ -180,7 +184,7 @@ function dayMarks() {
   }
   return html + `<div class="days">${labels}</div>`;
 }
-function paint() { paintRibbon(); renderHint(); renderCrash(); renderBody(); renderAgent(); renderHotelTalk(); }
+function paint() { paintRibbon(); renderHint(); renderCrash(); renderBody(); renderAgent(); renderRoadTalk(); renderHotelTalk(); }
 
 function put(id, a, b) { const el = $(id); el.style.left = x(a) + "%"; el.style.width = Math.max(0, x(b) - x(a)) + "%"; }
 // preview: сколько минут опоздания показываем прямо сейчас, пока палец на ручке
@@ -443,7 +447,7 @@ function renderBody() {
       ${o.budget_left == null ? "" : `<p class="left ${o.budget_left < 0 ? "over" : ""}">${o.budget_left < 0 ? `Выше бюджета на ${money(-o.budget_left)}` : `Из бюджета останется ${money(o.budget_left)}`}</p>`}
       <ol class="steps">${steps.map(([k, name, when, price, transport]) => {
         const href = o.links?.[k], done = opened.has(`${o.id}:${k}`);
-        const hint = done ? "Открыто на Туту" : href ? (transport === "avia" ? `${when} · сразу оформление` : when) : o.links ? "Ссылка не пришла" : "Готовлю ссылку";
+        const hint = done ? "Открыто на Туту" : href ? `Открыть на Туту · ${when}` : o.links ? "Ссылка не пришла" : "Готовлю ссылку на Туту";
         const inner = `<span><b>${name}</b><small>${esc(hint)}</small></span><span class="price">${money(price)}</span>`;
         return String(href || "").startsWith("http") ? `<li><a class="${done ? "done" : k === next ? "next" : ""}" data-k="${k}" href="${esc(href)}" target="_blank" rel="noreferrer">${inner}</a></li>` : `<li><div class="wait">${inner}</div></li>`;
       }).join("")}</ol>
@@ -453,8 +457,83 @@ function renderBody() {
   $("body").querySelectorAll("[data-k]").forEach((a) => a.addEventListener("click", () => {
     opened.add(`${o.id}:${a.dataset.k}`);
     post("/api/checkout", { trip_id: trip.trip_id, option_id: o.id, target: a.dataset.k }).catch(() => {});
-    setTimeout(renderBody, 0);
+    setTimeout(() => { renderBody(); renderRoadTalk(); }, 0);
   }));
+}
+
+function roadLine(item) {
+  const dep = mins(item.departure_at), arr = mins(item.arrival_at);
+  return [`${dayName(dep)}, ${clock(dep)} → ${dayName(arr)}, ${clock(arr)}`, item.duration_min && hoursText(item.duration_min), item.service_class].filter(Boolean).join(" · ");
+}
+function renderRoadTalk() {
+  const box = $("road-talk");
+  if (!box || !trip) return;
+  const o = option();
+  const ticket = (side, title, leg) => {
+    const href = o.links?.[side], done = opened.has(`${o.id}:${side}`);
+    const when = `${dayName(mins(leg.departure_at))}, ${clock(mins(leg.departure_at))}`;
+    const hint = done ? "Открыто на Туту" : href ? "Открыть на Туту" : o.links ? "Ссылка не пришла" : "Готовлю ссылку на Туту";
+    const inner = `<span><b>${title}</b><small>${esc(legTitle(leg))} · ${esc(when)} · ${esc(hint)}</small></span><span class="price">${money(leg.price_party)}</span>`;
+    return String(href || "").startsWith("http")
+      ? `<a data-k="${side}" href="${esc(href)}" target="_blank" rel="noreferrer">${inner}</a>`
+      : `<div class="wait">${inner}</div>`;
+  };
+  const list = (side, title) => `
+    <h3>${title}</h3>
+    <div class="hotel-list">${(roadChoices[side] || []).map((item) => `<article class="hotel-card${item.current ? " current" : ""}"><div><b>${esc(item.title)}</b><small>${esc(roadLine(item))}</small></div><div class="hotel-card-side"><span>${money(item.price)}</span>${item.current ? "<small>сейчас в поездке</small>" : `<button type="button" data-side="${side}" data-leg="${esc(item.id)}">Поставить</button>`}</div></article>`).join("") || `<p class="fine">${roadNote.startsWith("Загружаю") || roadBusy ? "Загружаю живой список." : "В живой выдаче вариантов нет."}</p>`}</div>`;
+  box.innerHTML = `
+    <h2>Выбрать дорогу</h2>
+    <p class="fine">Сейчас туда ${esc(legTitle(o.outbound))}, обратно ${esc(legTitle(o.inbound))}. Список ниже из живого поиска Туту. Можно поставить другой поезд или самолёт: даты отеля пересчитаются от нового приезда, бронь не создаётся.</p>
+    <div class="road-now">${ticket("outbound", "Билет туда", o.outbound)}${ticket("inbound", "Билет обратно", o.inbound)}</div>
+    <p class="soft" id="road-status">${esc(roadNote || "Загружаю живой список поездов и самолётов.")}</p>
+    ${list("outbound", "Туда")}
+    ${list("inbound", "Обратно")}`;
+  box.querySelectorAll("[data-k]").forEach((a) => a.addEventListener("click", () => {
+    opened.add(`${o.id}:${a.dataset.k}`);
+    post("/api/checkout", { trip_id: trip.trip_id, option_id: o.id, target: a.dataset.k }).catch(() => {});
+    setTimeout(() => { renderBody(); renderRoadTalk(); }, 0);
+  }));
+  box.querySelectorAll("[data-leg]").forEach((b) => { b.disabled = roadBusy || busy; b.onclick = () => chooseLeg(b.dataset.side, b.dataset.leg); });
+}
+function legTitle(leg) {
+  return [vehicle(leg.transport), leg.train_number || leg.flight_number, (leg.carriers || []).join(", ")].filter(Boolean).join(" ");
+}
+async function loadLegs() {
+  if (!trip) return;
+  const id = selectedId, tripId = trip.trip_id;
+  roadNote = "Загружаю живой список поездов и самолётов.";
+  renderRoadTalk();
+  try {
+    const data = await post("/api/legs", { trip_id: tripId, option_id: id, using_twin: !!trip.usingTwin });
+    if (trip.trip_id !== tripId || selectedId !== id) return;
+    roadChoices = { outbound: data.outbound || [], inbound: data.inbound || [] };
+    const listed = data.text || "";
+    const choice = trip.leg_choice;
+    roadNote = choice?.text && choice.option_id === id ? `${choice.text} ${listed}` : listed;
+  } catch { roadNote = "Список дороги не загрузился. Можно обновить страницу."; }
+  if (selectedId === id) renderRoadTalk();
+}
+async function chooseLeg(side, legId) {
+  if (!side || !legId || roadBusy || busy || !trip) return;
+  roadBusy = true; roadNote = "Ставлю выбранный рейс и пересчитываю отель.";
+  renderRoadTalk();
+  const tripId = trip.trip_id, id = selectedId;
+  try {
+    const data = await post("/api/leg-choose", { trip_id: tripId, option_id: id, side, leg_id: legId, using_twin: !!trip.usingTwin });
+    if (data.error) throw new Error(data.error);
+    const twin = trip.twin, twinLoading = trip.twinLoading, usingTwin = trip.usingTwin, mainOptions = trip.mainOptions, mainSelected = trip.mainSelected;
+    trip = { ...trip, ...data, twin, twinLoading, usingTwin, mainOptions, mainSelected };
+    if (usingTwin) trip.twin = { ...(twin || {}), options: data.options, weather: data.weather || twin?.weather };
+    roadNote = data.leg_choice?.text || "Дорога обновлена.";
+    opened.delete(`${id}:outbound`); opened.delete(`${id}:inbound`); opened.delete(`${id}:hotel`);
+    hotelTalk = []; hotelChoices = []; hotelSuggest = null; hotelNote = "";
+    roadBusy = false;
+    render(); loadLinks("auto"); loadCrashPrice(); loadHotels(); loadLegs();
+  } catch (err) {
+    roadBusy = false;
+    roadNote = err.message || "Рейс не сменился. Попробуйте ещё раз.";
+    renderRoadTalk();
+  }
 }
 
 function hotelLine(h) {
