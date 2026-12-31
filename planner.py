@@ -300,18 +300,24 @@ def extra_night_compare(
     from_arrival = float(hotel.get("price") or 0)
     same_room = (offer.get("room_name") or "") == (hotel.get("room_name") or "")
     delta = round(from_departure - from_arrival)
-    room_note = "" if same_room else " Номера в двух выдачах могут отличаться."
-    if delta > 0:
+    name = hotel.get("name") or "отель"
+    if not same_room:
         text = (
-            f"Если поставить отелю даты выезда {date_from}–{date_to}, тот же отель стоит {int(from_departure)} ₽. "
-            f"С дня приезда — {int(from_arrival)} ₽. Разница {delta} ₽.{room_note}"
+            f"Отель «{name}» начинается {check_in}: с дня приезда {int(from_arrival)} ₽, номер «{hotel.get('room_name') or 'без названия'}». "
+            f"На даты выезда {date_from}–{date_to} Туту показывает другой номер этого отеля за {int(from_departure)} ₽. "
+            "Сумму «не платите» не называю: это не одна и та же ночь."
+        )
+    elif delta > 0:
+        text = (
+            f"Тот же номер с даты выезда {date_from}–{date_to} стоит {int(from_departure)} ₽. "
+            f"С дня приезда — {int(from_arrival)} ₽. Ночь в дороге, которую отелю не платите: {delta} ₽."
         )
     elif delta < 0:
         text = (
-            f"На даты от выезда тот же отель сейчас {int(from_departure)} ₽, с дня приезда — {int(from_arrival)} ₽.{room_note}"
+            f"Тот же номер на даты от выезда сейчас {int(from_departure)} ₽, с дня приезда — {int(from_arrival)} ₽."
         )
     else:
-        text = f"Тот же отель на даты от выезда и с дня приезда сейчас стоит одинаково: {int(from_arrival)} ₽.{room_note}"
+        text = f"Тот же номер на даты от выезда и с дня приезда сейчас стоит одинаково: {int(from_arrival)} ₽."
     return {
         "available": True,
         "same_room": same_room,

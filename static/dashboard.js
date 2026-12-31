@@ -11,7 +11,7 @@ async function load() {
     ? `Событий: ${d.events_total}, запросов: ${m.queries}. Это тестовые прогоны, не покупки. Открытая ссылка на Туту не означает оплату.`
     : `Пока нет собранных поездок. Событий: ${d.events_total}. После сна сервиса на Render тестовые прогоны обнуляются: соберите поездку ещё раз.`;
   $("star").innerHTML = `<b class="${m.north_star == null ? "quiet" : ""}">${m.north_star == null ? "нет данных" : pct(m.north_star)}</b><p>главная метрика: запросов, после которых в одном варианте открыты все три ссылки. Сейчас ${m.full_trips} из ${m.queries}.</p>`;
-  $("saved").innerHTML = `<b class="${m.saved_rubles == null ? "quiet" : ""}">${m.saved_rubles == null ? "нет данных" : money(m.saved_rubles)}</b><p>столько можно не платить отелю за ночь в дороге. Это живая разница цены на ${m.saved_trips} из ${m.assembled_trips} собранных поездок, где тот же отель на даты от выезда стоил дороже. Покупки в этой сумме нет.</p>`;
+  $("saved").innerHTML = `<b class="${m.saved_rubles == null ? "quiet" : ""}">${m.saved_rubles == null ? "нет данных" : money(m.saved_rubles)}</b><p>столько можно не платить отелю за ночь в дороге. Сумма только там, где в двух выдачах Туту нашёлся один и тот же номер: ${m.saved_trips} из ${m.assembled_trips} поездок. Если номер другой, цифру не называем. Покупок в сумме нет.</p>`;
   const top = Math.max(1, ...d.funnel.map((s) => s.count));
   $("funnel").innerHTML = d.funnel.map((s) => `<div><p><span>${esc(STEPS[s.step])}</span><b>${s.count}</b></p><i style="width:${(s.count / top) * 100}%"></i></div>`).join("") + "<p>Считаем уникальные браузеры.</p>";
   $("guard").innerHTML = [

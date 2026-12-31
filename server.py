@@ -154,13 +154,14 @@ class Handler(SimpleHTTPRequestHandler):
                 payload["trip_id"] = trip_id
                 first = payload["options"][0]
                 extra = first.get("extra_night") or {}
-                delta = extra.get("delta") if extra.get("available") else None
+                delta = extra.get("delta") if extra.get("available") and extra.get("same_room") else None
+                saved = isinstance(delta, (int, float)) and delta > 0
                 log_event(session_id, "trip_assembled", {
                     "options": len(payload["options"]),
                     "seconds": round(time.monotonic() - started, 1),
                     "over_budget": all((o.get("budget_left") or 0) < 0 for o in payload["options"]),
-                    "extra_night_delta": int(delta) if isinstance(delta, (int, float)) else None,
-                    "extra_night_saved": bool(extra.get("available") and (delta or 0) > 0),
+                    "extra_night_delta": int(delta) if saved else None,
+                    "extra_night_saved": saved,
                 }, trip_id)
                 self._json(200, payload)
                 return

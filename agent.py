@@ -231,9 +231,15 @@ def by_rules(trip: dict[str, Any], option: dict[str, Any], question: str, topic:
             return reply("compare", f"Самая короткая дорога в варианте «{fast['title']}», он стоит {_money(fast['total'])}. Переключаю.", {"type": "option", "id": "fast"})
         return reply("compare", "Быстрее в собранных вариантах нет.")
     if topic == "night" or (not topic and has("ноч", "не плачу", "не плат", "сэкон")):
-        if extra.get("available") and (extra.get("delta") or 0) > 0:
-            text = f"Вы приезжаете {_day(arrival.isoformat())} в {_clock(arrival.isoformat())}, поэтому отель взят с {_day(option['check_in'])}, а не с даты выезда. С даты выезда тот же отель стоил бы {_money(extra['from_departure_price'])}, сейчас {_money(extra['from_arrival_price'])}."
-            return reply("night", text + ("" if extra.get("same_room") else " Номера в двух выдачах могут отличаться."))
+        if extra.get("available") and extra.get("same_room") and (extra.get("delta") or 0) > 0:
+            text = (
+                f"Вы приезжаете {_day(arrival.isoformat())} в {_clock(arrival.isoformat())}, поэтому отель взят с {_day(option['check_in'])}, а не с даты выезда. "
+                f"Тот же номер с даты выезда стоил бы {_money(extra['from_departure_price'])}, сейчас {_money(extra['from_arrival_price'])}. "
+                f"Ночь в дороге: {_money(extra['delta'])}."
+            )
+            return reply("night", text)
+        if extra.get("text"):
+            return reply("night", extra["text"])
         return reply("hotel", f"Отель нужен на {_nights(option['nights'])}: с {_day(option['check_in'])} по {_day(option['check_out'])}. Лишней ночи в этом варианте нет.")
     if topic == "hotel" or (not topic and has("отел", "номер", "гостиниц", "завтрак", "засел")):
         if not hotel:

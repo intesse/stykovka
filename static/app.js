@@ -199,11 +199,15 @@ function paintRibbon(preview = null) {
     ? "<b>Ночевать не нужно</b><span>обратный путь в тот же день</span>"
     : o.hotel
     ? `<b>${esc(o.hotel.name)}</b><span>${settled ? `${nights(o.nights)}, ${money(o.hotel.price)}` : "Отпустите, и я пересчитаю"}</span>` : "<b>Отель не нашёлся</b>";
-  const extra = o.extra_night || {}, saved = settled && extra.available && extra.delta > 0 && dayName(t.dep) !== dayName(arr);
+  const extra = o.extra_night || {};
+  const nightOnRoad = settled && o.nights > 0 && dayName(t.dep) !== dayName(arr);
+  const honestMoney = nightOnRoad && extra.available && extra.same_room && extra.delta > 0;
   const ghostFrom = Math.max(axis.from, mins(trip.brief.date_from) + 14 * HOUR);
   put("ghost", ghostFrom, arr);
-  $("ghost").style.visibility = saved ? "visible" : "hidden";
-  $("ghost").innerHTML = saved ? `<b>Не платите ${money(extra.delta)}</b><span>${extra.same_room ? "в отеле вас ещё нет" : "номера могут отличаться"}</span>` : "";
+  $("ghost").style.visibility = nightOnRoad ? "visible" : "hidden";
+  $("ghost").innerHTML = honestMoney
+    ? `<b>Не платите ${money(extra.delta)}</b><span>тот же номер, эта ночь в дороге</span>`
+    : nightOnRoad ? "<b>Эту ночь не берём</b><span>отель с дня приезда</span>" : "";
   const num = (l) => l.train_number || l.flight_number || "";
   const lo = $("l-out"); lo.style.left = x(t.dep) + "%";
   lo.innerHTML = `<b>${clock(t.dep)} – ${clock(arr)}</b>${esc(vehicle(o.outbound.transport))} ${esc(num(o.outbound))}`;
